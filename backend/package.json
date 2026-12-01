@@ -81,6 +81,7 @@
     "source-map-js": "1.2.4",
     "@graphql-tools/utils": "12.1.0",
     "@opentelemetry/instrumentation-pg": "0.78.0",
-    "follow-redirects": "1.16.3"
+    "follow-redirects": "1.16.3",
+    "msgpackr": "2.1.4"
   }
 }
