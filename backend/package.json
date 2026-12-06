@@ -84,7 +84,7 @@
     "follow-redirects": "1.16.3",
     "msgpackr": "2.1.4",
     "cross-spawn": "7.1.0",
-    "minimatch": "11.0.8",
+    "minimatch": "11.0.10",
     "react-router": "7.18.5",
     "vite": "7.3.8",
     "axios": "1.21.0"
