@@ -79,7 +79,7 @@
     "@redocly/cli": "2.82.0",
     "postcss-selector-parser": "7.2.1",
     "source-map-js": "1.2.4",
-    "@graphql-tools/utils": "12.1.0",
+    "@graphql-tools/utils": "13.2.3",
     "@opentelemetry/instrumentation-pg": "0.78.0",
     "follow-redirects": "1.16.3",
     "msgpackr": "2.1.4",
