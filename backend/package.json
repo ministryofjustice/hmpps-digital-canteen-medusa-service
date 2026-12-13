@@ -83,7 +83,7 @@
     "@opentelemetry/instrumentation-pg": "0.78.0",
     "follow-redirects": "1.16.3",
     "msgpackr": "2.1.4",
-    "cross-spawn": "7.1.0",
+    "cross-spawn": "7.1.1",
     "minimatch": "11.0.8",
     "react-router": "7.18.5",
     "vite": "7.3.8",
