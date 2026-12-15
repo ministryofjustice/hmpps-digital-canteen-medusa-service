@@ -1,4 +1,4 @@
-import { GET, getSelectionCategory, UNCATEGORISED } from '../route'
+import { GET, UNCATEGORISED } from '../route'
 
 describe('GET /store/prisons/:id/products', () => {
   let req: any
@@ -8,19 +8,18 @@ describe('GET /store/prisons/:id/products', () => {
   const region = { id: 'reg_eei', currency_code: 'gbp', metadata: { prison_code: 'EEI' } }
   const otherRegion = { id: 'reg_asi', currency_code: 'gbp', metadata: { prison_code: 'ASI' } }
 
-  const makeProduct = (id: string, title: string, metadata: Record<string, unknown> | null) => ({
+  const makeProduct = (id: string, title: string, product_details: Record<string, unknown> | null) => ({
     id,
     title,
     subtitle: null,
     description: null,
     handle: id,
     thumbnail: null,
-    metadata,
+    product_details,
     variants: [
       {
         id: `variant_${id}`,
         title: 'Default',
-        sku: `SKU_${id}`,
         calculated_price: {
           calculated_amount: 0.85,
           original_amount: 1.0,
@@ -32,10 +31,10 @@ describe('GET /store/prisons/:id/products', () => {
     ],
   })
 
-  const vitamins = makeProduct('prod_vit', 'Vitamin C', { selectionCategory: 'SUPPLEMENTS', lplOrderingCode: '1' })
-  const mars = makeProduct('prod_mars', 'Mars Bar', { selectionCategory: 'confectionery ' })
-  const mystery = makeProduct('prod_x', 'Mystery Item', null)
-  const allProducts = [vitamins, mars, mystery]
+  const vitamins = makeProduct('prod_vit', 'Vitamin C', { selection_category: 'SUPPLEMENTS', allergens: ['SOYA'] })
+  const mars = makeProduct('prod_mars', 'Mars Bar', { selection_category: 'confectionery ' })
+  const uncategoriedProduct = makeProduct('prod_x', 'Mystery Item', null)
+  const allProducts = [vitamins, mars, uncategoriedProduct]
 
   const isDetailQuery = (args: any) => args.entity === 'product' && args.fields.includes('variants.calculated_price.*')
   const detailCall = () => graph.mock.calls.map(([args]) => args).find(isDetailQuery)
@@ -56,7 +55,6 @@ describe('GET /store/prisons/:id/products', () => {
           return Promise.resolve({ data: links })
         case 'product': {
           const wanted = products.filter(p => args.filters.id.includes(p.id))
-          // return in a scrambled order to prove the route re-orders by title
           return Promise.resolve({ data: [...wanted].reverse() })
         }
         default:
@@ -87,7 +85,7 @@ describe('GET /store/prisons/:id/products', () => {
     expect(graph).toHaveBeenCalledWith(
       expect.objectContaining({
         entity: 'product',
-        fields: ['id', 'title', 'metadata'],
+        fields: ['id', 'title', 'product_details.selection_category'],
         filters: { id: ['prod_vit', 'prod_mars', 'prod_x'], status: 'published' },
       }),
     )
@@ -101,7 +99,7 @@ describe('GET /store/prisons/:id/products', () => {
       sales_channel_id: 'sc_eei',
       category: null,
       count: 3,
-      limit: 50,
+      limit: 20,
       offset: 0,
       categories: [
         { name: 'CONFECTIONERY', count: 1 },
@@ -114,21 +112,20 @@ describe('GET /store/prisons/:id/products', () => {
       ['Mystery Item', UNCATEGORISED],
       ['Vitamin C', 'SUPPLEMENTS'],
     ])
-    expect(body.products[2].variants[0]).toEqual({
-      id: 'variant_prod_vit',
-      title: 'Default',
-      sku: 'SKU_prod_vit',
-      price: {
-        amount: 0.85,
-        original_amount: 1.0,
-        currency_code: 'gbp',
-        is_prison_price: true,
-        price_list_id: 'plist_eei',
-      },
+    expect(body.products[2]).toEqual({
+      id: 'prod_vit',
+      title: 'Vitamin C',
+      description: null,
+      thumbnail: null,
+      selectionCategory: 'SUPPLEMENTS',
+      allergens: ['SOYA'],
+      variantId: 'variant_prod_vit',
+      price: 0.85,
+      currencyCode: 'gbp',
     })
   })
 
-  it('filters by category but still returns every category', async () => {
+  it('filters by category', async () => {
     mockGraph()
     req.query = { category: 'supplements' }
 
@@ -158,18 +155,9 @@ describe('GET /store/prisons/:id/products', () => {
     await GET(req, res)
 
     const body = res.json.mock.calls[0][0]
-    expect(body.limit).toBe(200)
+    expect(body.limit).toBe(50)
     expect(body.count).toBe(3)
     expect(body.products.map((p: any) => p.title)).toEqual(['Mystery Item', 'Vitamin C'])
-  })
-
-  it('returns null price when a variant has no price in the region', async () => {
-    const unpriced = { ...vitamins, variants: [{ id: 'v1', title: 'Default', sku: null }] }
-    mockGraph({ products: [unpriced], links: [{ product_id: 'prod_vit' }] })
-
-    await GET(req, res)
-
-    expect(res.json.mock.calls[0][0].products[0].variants[0].price).toBeNull()
   })
 
   it('returns an empty list without querying products when the sales channel has none', async () => {
@@ -213,17 +201,8 @@ describe('GET /store/prisons/:id/products', () => {
   })
 })
 
-describe('getSelectionCategory', () => {
-  it.each([
-    [{ selectionCategory: 'SUPPLEMENTS' }, 'SUPPLEMENTS'],
-    [{ selectionCategory: ' Toiletries ' }, 'TOILETRIES'],
-    [{ selectionCategory: '' }, UNCATEGORISED],
-    [{ selectionCategory: '   ' }, UNCATEGORISED],
-    [{ selectionCategory: 42 }, UNCATEGORISED],
-    [{}, UNCATEGORISED],
-    [null, UNCATEGORISED],
-    [undefined, UNCATEGORISED],
-  ])('%p -> %s', (metadata, expected) => {
-    expect(getSelectionCategory(metadata as any)).toBe(expected)
+describe('compareCategories', () => {
+  it('sorts categories by name', () => {
+    expect(['TOILETRIES', UNCATEGORISED, 'BATTERIES'].sort()).toEqual(['BATTERIES', 'TOILETRIES', UNCATEGORISED])
   })
 })

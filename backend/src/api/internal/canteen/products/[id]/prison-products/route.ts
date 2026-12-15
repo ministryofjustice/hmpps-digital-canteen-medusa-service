@@ -1,244 +1,232 @@
 import { MedusaRequest, MedusaResponse } from '@medusajs/framework'
-import {ContainerRegistrationKeys, Modules, QueryContext} from '@medusajs/framework/utils'
+import { ContainerRegistrationKeys, QueryContext } from '@medusajs/framework/utils'
 
-const DEFAULT_LIMIT = 50
-const MAX_LIMIT = 800
+const DEFAULT_LIMIT = 20
+const MAX_LIMIT = 50
 export const UNCATEGORISED = 'UNCATEGORISED'
 
-interface CalculatedPrice {
-    calculated_amount?: number | null
-    original_amount?: number | null
-    currency_code?: string | null
-    is_calculated_price_price_list?: boolean
-    calculated_price?: { price_list_id?: string | null } | null
+interface ProductDetails {
+  selection_category?: string | null
+  allergens?: string[] | null
 }
 
-interface ProductQueryResult {
+interface Product {
+  id: string
+  title: string
+  description?: string | null
+  thumbnail?: string | null
+  product_details?: ProductDetails | null
+  variants?: {
     id: string
-    title: string
-    subtitle?: string | null
-    description?: string | null
-    handle: string
-    thumbnail?: string | null
-    metadata?: Record<string, unknown> | null
-    variants?: {
-        id: string
-        title: string
-        sku?: string | null
-        calculated_price?: CalculatedPrice | null
-    }[]
+    calculated_price?: { calculated_amount?: number | null; currency_code?: string | null } | null
+  }[]
 }
 
-interface ProductSummary {
-    id: string
-    title: string
-    metadata?: Record<string, unknown> | null
+const toInt = (value: unknown, fallback: number): number => {
+  const number = Number.parseInt(String(value), 10)
+  if (Number.isNaN(number) || number < 0) return fallback
+  return number
 }
 
-const toInt = (value: unknown, fallback: number) => {
-    const parsed = Number.parseInt(String(value ?? ''), 10)
-    return Number.isNaN(parsed) || parsed < 0 ? fallback : parsed
+export const getSelectionCategory = (details?: ProductDetails | null): string => {
+  const category = details?.selection_category
+  if (typeof category !== 'string' || category.trim() === '') return UNCATEGORISED
+  return category.trim().toUpperCase()
 }
-
-/**
- * selectionCategory lives in product.metadata (set by the national product upload).
- * Normalised to trimmed upper case so "Supplements" and "SUPPLEMENTS" are one category.
- */
-export const getSelectionCategory = (metadata?: Record<string, unknown> | null): string => {
-    const value = metadata?.selectionCategory
-    if (typeof value !== 'string' || value.trim() === '') return UNCATEGORISED
-    return value.trim().toUpperCase()
-}
-
-/** Alphabetical, with UNCATEGORISED always last. */
-const compareCategories = (a: string, b: string) => {
-    if (a === UNCATEGORISED) return 1
-    if (b === UNCATEGORISED) return -1
-    return a.localeCompare(b)
-}
-
-const notFound = (res: MedusaResponse, prisonId: string, what: string) =>
-    res.status(404).json({
-        status: 404,
-        errorCode: 'PRISON_NOT_CONFIGURED',
-        userMessage: `Prison ${prisonId} is not fully configured`,
-        developerMessage: `No ${what} found for prison ${prisonId}`,
-    })
-
 
 /**
  * @openapi
  * /internal/canteen/products/{id}/prison-products:
  *   get:
  *     operationId: getPrisonProducts
- *     summary: Get a draft order and its items
+ *     summary: Get a page of a prison's products, with the prison's prices
+ *     description: >
+ *       Returns the published products in the prison's sales channel, sorted by title, with prices calculated in the
+ *       prison's region, so the prison's price list prices apply. Every category of the prison's products is returned,
+ *       whichever category is requested, to drive the category navigation.
  *     parameters:
  *       - in: path
  *         name: id
  *         required: true
+ *         description: The prison's code, in any case
  *         schema:
  *           type: string
- *         example: order_01M7AM87CYVP7V81VYQ1K1D7R1
+ *         example: CKI
+ *       - in: query
+ *         name: category
+ *         required: false
+ *         description: Only return products in this selection category, in any case. UNCATEGORISED returns products with none
+ *         schema:
+ *           type: string
+ *         example: BATTERIES
+ *       - in: query
+ *         name: limit
+ *         required: false
+ *         description: The most products to return, up to 50
+ *         schema:
+ *           type: integer
+ *           minimum: 0
+ *           maximum: 50
+ *           default: 20
+ *       - in: query
+ *         name: offset
+ *         required: false
+ *         description: How many products to skip, for paging
+ *         schema:
+ *           type: integer
+ *           minimum: 0
+ *           default: 0
  *     responses:
  *       200:
- *         description: Draft order successfully retrieved
+ *         description: The page of products, with the prison's categories
  *         content:
  *           application/json:
  *             schema:
- *               $ref: '#/components/schemas/GetDraftOrderResponse'
+ *               $ref: '#/components/schemas/GetPrisonProductsResponse'
  *       404:
- *         description: Draft order not found
+ *         description: The prison has no region or sales channel set up
  *         content:
  *           application/json:
  *             schema:
  *               $ref: '#/components/schemas/ErrorResponse'
  *       500:
- *         description: Failed to get draft order
+ *         description: Failed to get the prison's products
  *         content:
  *           application/json:
  *             schema:
  *               $ref: '#/components/schemas/ErrorResponse'
  */
 export async function GET(req: MedusaRequest, res: MedusaResponse) {
-    const query = req.scope.resolve(ContainerRegistrationKeys.QUERY)
+  const query = req.scope.resolve(ContainerRegistrationKeys.QUERY)
 
-    const prisonId = req.params.id.toUpperCase()
-    const limit = Math.min(toInt(req.query.limit, DEFAULT_LIMIT), MAX_LIMIT)
-    const offset = toInt(req.query.offset, 0)
-    const category =
-        typeof req.query.category === 'string' && req.query.category.trim() !== ''
-            ? req.query.category.trim().toUpperCase()
-            : undefined
+  // Read the prison, paging and category from the request
+  const prisonId = req.params.id.toUpperCase()
+  const limit = Math.min(toInt(req.query.limit, DEFAULT_LIMIT), MAX_LIMIT)
+  const offset = toInt(req.query.offset, 0)
+  let category: string | undefined
+  if (typeof req.query.category === 'string' && req.query.category.trim() !== '') {
+    category = req.query.category.trim().toUpperCase()
+  }
 
-    try {
-        // 1. Region for the prison (few regions, and metadata isn't reliably filterable, so filter in memory)
-        const { data: regions } = await query.graph({
-            entity: 'region',
-            fields: ['id', 'currency_code', 'metadata'],
-        })
-        const region = regions.find(r => r?.metadata?.prison_code === prisonId)
-        if (!region) return notFound(res, prisonId, 'region')
+  try {
+    // Find the prison's region, which sets its prices
+    const { data: regions } = await query.graph({
+      entity: 'region',
+      fields: ['id', 'currency_code', 'metadata'],
+    })
+    const region = regions.find(r => r?.metadata?.prison_code === prisonId)
+    if (!region)
+      return res.status(404).json({
+        status: 404,
+        errorCode: 'PRISON_NOT_CONFIGURED',
+        userMessage: `Prison ${prisonId} is not fully configured`,
+        developerMessage: `No region found for prison ${prisonId}`,
+      })
 
-        // 2. Sales channel for the prison
-        const { data: salesChannels } = await query.graph({
-            entity: 'sales_channel',
-            fields: ['id'],
-            filters: { name: prisonId },
-        })
-        const salesChannel = salesChannels[0]
-        if (!salesChannel) return notFound(res, prisonId, 'sales channel')
+    // Find the prison's sales channel, which holds its products
+    const { data: salesChannels } = await query.graph({
+      entity: 'sales_channel',
+      fields: ['id'],
+      filters: { name: prisonId },
+    })
+    const salesChannel = salesChannels[0]
+    if (!salesChannel)
+      return res.status(404).json({
+        status: 404,
+        errorCode: 'PRISON_NOT_CONFIGURED',
+        userMessage: `Prison ${prisonId} is not fully configured`,
+        developerMessage: `No sales channel found for prison ${prisonId}`,
+      })
 
-        // 3. Product ids in the prison's sales channel (same approach as Medusa's own store route,
-        //    which resolves sales channel filters through the product<->sales_channel link table)
-        const { data: links } = await query.graph({
-            entity: 'product_sales_channel',
-            fields: ['product_id'],
-            filters: { sales_channel_id: salesChannel.id },
-        })
-        const linkedProductIds = links.map(link => link.product_id as string)
+    // Get the ids of the products in the prison's sales channel
+    const { data: links } = await query.graph({
+      entity: 'product_sales_channel',
+      fields: ['product_id'],
+      filters: { sales_channel_id: salesChannel.id },
+    })
+    const productIds = links.map(link => link.product_id as string)
 
-        // 4. Lightweight pass over every prison product to build the category list and apply the
-        //    category filter. Done in memory because metadata (JSON) isn't reliably filterable via query.graph.
-        const summaries: ProductSummary[] =
-            linkedProductIds.length === 0
-                ? []
-                : ((
-                    await query.graph({
-                        entity: 'product',
-                        fields: ['id', 'title', 'metadata'],
-                        filters: { id: linkedProductIds, status: 'published' },
-                    })
-                ).data as unknown as ProductSummary[])
-
-        const categoryCounts = new Map<string, number>()
-        summaries.forEach(p => {
-            const c = getSelectionCategory(p.metadata)
-            categoryCounts.set(c, (categoryCounts.get(c) ?? 0) + 1)
-        })
-        const categories = [...categoryCounts.keys()]
-            .sort(compareCategories)
-            .map(name => ({ name, count: categoryCounts.get(name)! }))
-
-        const matching = summaries
-            .filter(p => !category || getSelectionCategory(p.metadata) === category)
-            .sort((a, b) => a.title.localeCompare(b.title))
-        const pageIds = matching.slice(offset, offset + limit).map(p => p.id)
-
-        const body = {
-            prison: prisonId,
-            region_id: region.id,
-            sales_channel_id: salesChannel.id,
-            category: category ?? null,
-            categories,
-            count: matching.length,
-            limit,
-            offset,
-        }
-
-        if (pageIds.length === 0) {
-            return res.status(200).json({ ...body, products: [] })
-        }
-
-        // 5. Full details for this page only, with variant prices calculated in the prison's region
-        const { data: products } = await query.graph({
-            entity: 'product',
-            fields: [
-                'id',
-                'title',
-                'subtitle',
-                'description',
-                'handle',
-                'thumbnail',
-                'metadata',
-                'variants.id',
-                'variants.title',
-                'variants.sku',
-                'variants.calculated_price.*',
-            ],
-            filters: { id: pageIds },
-            context: {
-                variants: {
-                    calculated_price: QueryContext({
-                        region_id: region.id,
-                        currency_code: region.currency_code,
-                    }),
-                },
-            },
-        })
-
-        // keep the title ordering decided above
-        const byId = new Map((products as unknown as ProductQueryResult[]).map(p => [p.id, p]))
-        const ordered = pageIds.map(id => byId.get(id)).filter((p): p is ProductQueryResult => !!p)
-
-        return res.status(200).json({
-            ...body,
-            products: ordered.map(p => {
-                // The national product import creates exactly one "Default" variant per product,
-                // so its fields are flattened onto the product for the UI.
-                const variant = p.variants?.[0]
-                const price = variant?.calculated_price
-                return {
-                    id: p.id,
-                    title: p.title,
-                    subtitle: p.subtitle,
-                    description: p.description,
-                    thumbnail: p.thumbnail,
-                    selectionCategory: getSelectionCategory(p.metadata),
-                    variantId: variant?.id ?? null,
-                    sku: variant?.sku ?? null,
-                    price: price?.calculated_amount ?? null,
-                    currencyCode: price?.currency_code ?? region.currency_code,
-                    isPrisonPrice: price?.is_calculated_price_price_list ?? false,
-                    priceListId: price?.calculated_price?.price_list_id ?? null,
-                }
-            }),
-        })
-    } catch (error) {
-        return res.status(500).json({
-            status: 500,
-            errorCode: 'GET_PRISON_PRODUCTS_FAILED',
-            userMessage: 'Failed to retrieve prison products',
-            developerMessage: (error as Error).message,
-        })
+    // Get the title and category of every published product in the prison
+    let allProducts: Product[] = []
+    if (productIds.length > 0) {
+      const { data } = await query.graph({
+        entity: 'product',
+        fields: ['id', 'title', 'product_details.selection_category'],
+        filters: { id: productIds, status: 'published' },
+      })
+      allProducts = data as unknown as Product[]
     }
+
+    // Count the products in each category, from every product
+    const counts: Record<string, number> = {}
+    allProducts.forEach(product => {
+      const name = getSelectionCategory(product.product_details)
+      counts[name] = (counts[name] ?? 0) + 1
+    })
+    const categories = Object.keys(counts)
+      .sort()
+      .map(name => ({ name, count: counts[name] }))
+
+    const matching = allProducts
+      .filter(product => !category || getSelectionCategory(product.product_details) === category)
+      .sort((a, b) => a.title.localeCompare(b.title))
+    const pageIds = matching.slice(offset, offset + limit).map(product => product.id)
+
+    // Get the page's products with their details, and their prices calculated in the prison's region.
+    let pageProducts: Product[] = []
+    if (pageIds.length > 0) {
+      const { data } = await query.graph({
+        entity: 'product',
+        fields: [
+          'id',
+          'title',
+          'description',
+          'thumbnail',
+          'product_details.selection_category',
+          'product_details.allergens',
+          'variants.id',
+          'variants.calculated_price.*',
+        ],
+        filters: { id: pageIds },
+        context: {
+          variants: {
+            calculated_price: QueryContext({ region_id: region.id, currency_code: region.currency_code }),
+          },
+        },
+      })
+      pageProducts = (data as unknown as Product[]).sort((a, b) => a.title.localeCompare(b.title))
+    }
+
+    return res.status(200).json({
+      prison: prisonId,
+      region_id: region.id,
+      sales_channel_id: salesChannel.id,
+      category: category ?? null,
+      categories,
+      count: matching.length,
+      limit,
+      offset,
+      products: pageProducts.map(product => {
+        const variant = product.variants?.[0]
+        return {
+          id: product.id,
+          title: product.title,
+          description: product.description ?? null,
+          thumbnail: product.thumbnail ?? null,
+          selectionCategory: getSelectionCategory(product.product_details),
+          allergens: product.product_details?.allergens ?? null,
+          variantId: variant?.id ?? null,
+          price: variant?.calculated_price?.calculated_amount ?? null,
+          currencyCode: variant?.calculated_price?.currency_code ?? region.currency_code,
+        }
+      }),
+    })
+  } catch (error) {
+    return res.status(500).json({
+      status: 500,
+      errorCode: 'GET_PRISON_PRODUCTS_FAILED',
+      userMessage: 'Failed to retrieve prison products',
+      developerMessage: (error as Error).message,
+    })
+  }
 }
