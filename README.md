@@ -25,6 +25,12 @@ Run from ./backend
     npm run build
     npx medusa db:migrate 
 
+Set up prison regions, sales channels and publishable API keys from `src/config/prisons.ts`.
+Safe to re-run (existing records are skipped), so run it again after adding a prison.
+In deployed environments this runs automatically on container start.
+
+    npm run setup:prisons
+
 Create admin user, only needs done once (unless image destroyed/removed)
     
 
