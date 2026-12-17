@@ -11,4 +11,8 @@ export const prisons = [
     code: 'CKI',
     name: 'HMP Cookham Wood',
   },
+  {
+    code: 'WLI',
+    name: 'HMP Wayland',
+  },
 ]
