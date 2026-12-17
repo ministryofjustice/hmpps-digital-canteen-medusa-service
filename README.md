@@ -23,11 +23,9 @@ Run from ./backend
 
     npm install --legacy-peer-deps
     npm run build
-    npx medusa db:migrate 
+    npx medusa db:migrate
 
-Set up prison regions, sales channels and publishable API keys from `src/config/prisons.ts`.
-Safe to re-run (existing records are skipped), so run it again after adding a prison.
-In deployed environments this runs automatically on container start.
+Set up prison regions, sales channels
 
     npm run setup:prisons
 
