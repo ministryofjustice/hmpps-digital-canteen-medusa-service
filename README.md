@@ -23,7 +23,11 @@ Run from ./backend
 
     npm install --legacy-peer-deps
     npm run build
-    npx medusa db:migrate 
+    npx medusa db:migrate
+
+Set up prison regions, sales channels
+
+    npm run setup:prisons
 
 Create admin user, only needs done once (unless image destroyed/removed)
     

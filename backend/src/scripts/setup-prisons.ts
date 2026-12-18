@@ -1,5 +1,5 @@
 /* eslint-disable no-await-in-loop */
-import { ExecArgs } from '@medusajs/framework/types'
+import { ExecArgs, MedusaContainer } from '@medusajs/framework/types'
 import { ContainerRegistrationKeys, Modules } from '@medusajs/framework/utils'
 import {
   createApiKeysWorkflow,
@@ -8,20 +8,23 @@ import {
 } from '@medusajs/medusa/core-flows'
 import { prisons } from '../config/prisons'
 
-export default async function seedPrisonCanteenSetup({ container }: ExecArgs) {
+/**
+ * Syncs every prison in src/config/prisons.ts into Medusa, creating any that are missing:
+ * Skip existing
+ */
+async function setupPrisons(container: MedusaContainer) {
   const logger = container.resolve(ContainerRegistrationKeys.LOGGER)
-
+  const query = container.resolve(ContainerRegistrationKeys.QUERY)
   const salesChannelService = container.resolve(Modules.SALES_CHANNEL)
-  const existingRegions = await container.resolve(Modules.REGION).listRegions()
-  const existingChannels = await container.resolve(Modules.SALES_CHANNEL).listSalesChannels()
-  const existingApiKeys = await container.resolve(Modules.API_KEY).listApiKeys()
+
+  const { data: existingRegions } = await query.graph({
+    entity: 'region',
+    fields: ['id', 'metadata'],
+  })
 
   for (const prison of prisons) {
-    /**
-     * Create Region
-     */
-
-    const region = existingRegions.find(existingRegion => existingRegion.metadata?.prison_code === prison.code)
+    // region
+    const region = existingRegions.find(r => r.metadata?.prison_code === prison.code)
 
     if (!region) {
       await createRegionsWorkflow(container).run({
@@ -41,10 +44,8 @@ export default async function seedPrisonCanteenSetup({ container }: ExecArgs) {
       logger.info(`Created region for ${prison.code}`)
     }
 
-    /**
-     * Create Sales Channel
-     */
-    let salesChannel = existingChannels.find(sc => sc.name === prison.code)
+    // Sales channel
+    let [salesChannel] = await salesChannelService.listSalesChannels({ name: prison.code })
 
     if (!salesChannel) {
       const [createdChannel] = await salesChannelService.createSalesChannels([
@@ -55,19 +56,24 @@ export default async function seedPrisonCanteenSetup({ container }: ExecArgs) {
       ])
 
       salesChannel = createdChannel
-
       logger.info(`Created sales channel ${prison.code}`)
     }
 
-    /**
-     * Create Publishable API Key
-     */
-
+    // publishable key
     const apiKeyTitle = `${prison.code} Publishable API Key`
 
-    let apiKey = existingApiKeys.find(key => key.title === apiKeyTitle)
+    const {
+      data: [existingApiKey],
+    } = await query.graph({
+      entity: 'api_key',
+      fields: ['id', 'sales_channels.id'],
+      filters: { title: apiKeyTitle },
+    })
 
-    if (!apiKey) {
+    let apiKeyId: string | undefined = existingApiKey?.id
+    const linkedChannelIds = (existingApiKey?.sales_channels ?? []).map(sc => sc?.id)
+
+    if (!apiKeyId) {
       const {
         result: [createdApiKey],
       } = await createApiKeysWorkflow(container).run({
@@ -82,24 +88,31 @@ export default async function seedPrisonCanteenSetup({ container }: ExecArgs) {
         },
       })
 
-      apiKey = createdApiKey
+      apiKeyId = createdApiKey.id
       logger.info(`Created publishable key for ${prison.code}`)
     }
 
-    /**
-     *  link API key to sales channel
-     */
-    try {
+    if (!linkedChannelIds.includes(salesChannel.id)) {
       await linkSalesChannelsToApiKeyWorkflow(container).run({
         input: {
-          id: apiKey.id,
+          id: apiKeyId,
           add: [salesChannel.id],
         },
       })
 
       logger.info(`Linked API key to sales channel ${prison.code}`)
-    } catch {
-      logger.debug(`Link already exists for ${prison.code}`)
     }
   }
+}
+
+export default async function setupPrisonsScript({ container }: ExecArgs) {
+  const logger = container.resolve(ContainerRegistrationKeys.LOGGER)
+  const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  // transaction-scoped advisory lock means only one  setup at a time
+  await pg.transaction(async trx => {
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', ['setup-prisons'])
+    await setupPrisons(container)
+  })
+
+  logger.info('Prison setup complete')
 }
