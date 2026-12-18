@@ -92,6 +92,12 @@ module.exports = defineConfig({
         isQueryable: true,
       },
     },
+    {
+      resolve: './src/modules/product-details',
+      definition: {
+        isQueryable: true,
+      },
+    },
   ],
   admin: {
     disable: process.env.DISABLE_MEDUSA_ADMIN === 'true',
