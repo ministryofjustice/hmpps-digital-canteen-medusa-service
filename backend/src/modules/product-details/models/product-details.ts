@@ -9,7 +9,7 @@ const ProductDetails = model
     allergens: model.array().nullable(),
     may_contain: model.array().nullable(),
     nutrition: model.json().nullable(),
-    ingredients: model.json().nullable(),
+    ingredients: model.array().nullable(),
     enrichment_source: model.text().nullable(),
     enriched_at: model.dateTime().nullable(),
   })

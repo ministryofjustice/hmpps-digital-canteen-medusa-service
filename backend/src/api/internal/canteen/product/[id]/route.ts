@@ -8,6 +8,16 @@ import {
     QueryContext,
 } from '@medusajs/framework/utils'
 
+type CalculatedPrice = {
+    calculated_amount: number
+    currency_code: string
+}
+
+type VariantWithCalculatedPrice = {
+    id: string
+    calculated_price?: CalculatedPrice | null
+}
+
 export async function GET(
     req: MedusaRequest,
     res: MedusaResponse
@@ -77,7 +87,9 @@ export async function GET(
                 message: 'Product not found',
             })
         }
-        const variant = product.variants?.[0]
+        const variant = product.variants?.[0] as
+            | VariantWithCalculatedPrice
+            | undefined
         const details = product.product_details
 
         return res.json({

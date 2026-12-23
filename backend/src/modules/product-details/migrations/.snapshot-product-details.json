@@ -120,7 +120,7 @@
         },
         "ingredients": {
           "name": "ingredients",
-          "type": "jsonb",
+          "type": "text[]",
           "unsigned": false,
           "autoincrement": false,
           "primary": false,
@@ -132,7 +132,7 @@
           "default": null,
           "comment": null,
           "enumItems": [],
-          "mappedType": "json"
+          "mappedType": "array"
         },
         "enrichment_source": {
           "name": "enrichment_source",
