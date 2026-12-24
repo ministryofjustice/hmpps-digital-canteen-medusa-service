@@ -1,7 +1,7 @@
 import type { MedusaRequest, MedusaResponse } from '@medusajs/framework/http'
 
 import { ContainerRegistrationKeys } from '@medusajs/framework/utils'
-import { GET } from '../[id]/route'
+import { GET } from '../route'
 
 jest.mock('@medusajs/framework/utils', () => ({
   ContainerRegistrationKeys: {
